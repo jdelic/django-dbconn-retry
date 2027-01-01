@@ -29,3 +29,6 @@ dependencies = []
 packages = ["django_dbconn_retry"]
 # MANIFEST.in adds the tests to the sdist, keep them out of the wheel
 include-package-data = false
+
+[tool.setuptools.package-data]
+django_dbconn_retry = ["py.typed"]
