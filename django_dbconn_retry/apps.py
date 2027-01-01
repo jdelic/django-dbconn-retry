@@ -81,7 +81,8 @@ def monkeypatch_django() -> None:
                 self.closed_in_transaction = True
             self.connection = None
 
-        if self.connection is None and not hasattr(self, '_in_connecting'):
+        # not hasattr(), because ty would consider the code below unreachable
+        if self.connection is None and not getattr(self, '_in_connecting', False):
             if self.in_atomic_block and self.closed_in_transaction:
                 raise ProgrammingError("Cannot reconnect to the database in an atomic block.")
             with self.wrap_database_errors:

@@ -5,18 +5,32 @@ import logging
 
 from unittest.mock import Mock, patch
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 import django_dbconn_retry as ddr
 
+from django import db
 from django.db.backends.base.base import BaseDatabaseWrapper
-from django.db import connection, OperationalError, ProgrammingError, transaction
+from django.db import OperationalError, ProgrammingError, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 
 
 logging.basicConfig(stream=sys.stderr)
 logging.getLogger("django_dbconn_retry").setLevel(logging.DEBUG)
 _log = logging.getLogger(__name__)
+
+
+if TYPE_CHECKING:
+    from django_dbconn_retry.apps import _RetryingDatabaseWrapper
+
+    class PatchedDatabaseWrapper(_RetryingDatabaseWrapper):
+        """
+        The database connection with the attribute that these tests add to it.
+        """
+        s_connect: Callable[[], None]
+
+
+connection = cast("PatchedDatabaseWrapper", db.connection)
 
 
 class MockBaseException(BaseException):
@@ -38,14 +52,14 @@ class FullErrorTests(TestCase):
         _log.debug("[FullErrorTests] patching for setup")
         self.s_connect = BaseDatabaseWrapper.connect
         BaseDatabaseWrapper.connect = Mock(side_effect=OperationalError('fail testing'))
-        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)  # type: ignore
+        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)
 
     def tearDown(self) -> None:
         _log.debug("[FullErrorTests] restoring")
         BaseDatabaseWrapper.connect = self.s_connect
         del BaseDatabaseWrapper.connection
 
-    def do_assert(self, cb):
+    def do_assert(self, cb: Mock) -> None:
         self.assertRaises(OperationalError, connection.ensure_connection)
         self.assertTrue(cb.called)
         self.assertEqual(connection._connection_retries, self.max_dbconn_retry_times)
@@ -76,19 +90,17 @@ class FullErrorTests(TestCase):
         self.assertFalse(hasattr(connection, '_in_connecting'))
 
 
-def fix_connection(sender: type, *, dbwrapper: BaseDatabaseWrapper, **kwargs: Any) -> None:
+def fix_connection(sender: type, *, dbwrapper: "PatchedDatabaseWrapper", **kwargs: Any) -> None:
     dbwrapper.connect = dbwrapper.s_connect
 
 
 class ReconnectTests(TransactionTestCase):
 
     def test_ensure_closed(self) -> None:
-        from django.db import connection
         connection.close()
         self.assertFalse(connection.is_usable())  # should be true after setUp
 
-    def do_assert(self, cb):
-        from django.db import connection
+    def do_assert(self, cb: Mock) -> None:
         connection.close()
         connection.s_connect = connection.connect
         connection.connect = Mock(side_effect=OperationalError('reconnect testing'))
@@ -115,11 +127,10 @@ class ReconnectTests(TransactionTestCase):
         Once retries are exhausted, connection attempts fail fast, but pre_reconnect must still be sent before
         each attempt so that hooks can refresh expired credentials and a later attempt can succeed.
         """
-        from django.db import connection
         credentials_rotated = False
         hook_calls = 0
 
-        def rotate_credentials(sender: type, *, dbwrapper: BaseDatabaseWrapper, **kwargs: Any) -> None:
+        def rotate_credentials(sender: type, *, dbwrapper: "PatchedDatabaseWrapper", **kwargs: Any) -> None:
             nonlocal hook_calls
             hook_calls += 1
             # only fix the connection once new credentials are available
@@ -167,7 +178,7 @@ class DelayBackoffTests(TestCase):
         _log.debug("[DelayBackoffTests] patching for setup")
         self.s_connect = BaseDatabaseWrapper.connect
         BaseDatabaseWrapper.connect = Mock(side_effect=OperationalError('backoff testing'))
-        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)  # type: ignore
+        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)
 
     def tearDown(self) -> None:
         _log.debug("[DelayBackoffTests] restoring")
@@ -241,8 +252,9 @@ class MaxRetriesTests(TestCase):
     def setUp(self) -> None:
         _log.debug("[MaxRetriesTests] patching for setup")
         self.s_connect = BaseDatabaseWrapper.connect
-        BaseDatabaseWrapper.connect = Mock(side_effect=OperationalError('max retries testing'))
-        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)  # type: ignore
+        self.connect = Mock(side_effect=OperationalError('max retries testing'))
+        BaseDatabaseWrapper.connect = self.connect
+        BaseDatabaseWrapper.connection = property(lambda x: None, lambda x, y: None)
 
     def tearDown(self) -> None:
         _log.debug("[MaxRetriesTests] restoring")
@@ -256,7 +268,7 @@ class MaxRetriesTests(TestCase):
         ddr.pre_reconnect.connect(pre_cb)
         ddr.post_reconnect.connect(post_cb)
         self.assertRaises(OperationalError, connection.ensure_connection)
-        BaseDatabaseWrapper.connect.assert_called_once()
+        self.connect.assert_called_once()
         self.assertFalse(pre_cb.called)
         self.assertFalse(post_cb.called)
 
@@ -273,8 +285,6 @@ class AtomicBlockTests(TransactionTestCase):
     """
 
     def test_no_retry_when_connection_lost_in_atomic_block(self) -> None:
-        from django.db import connection
-
         connection.ensure_connection()
 
         with transaction.atomic():
@@ -290,8 +300,6 @@ class AtomicBlockTests(TransactionTestCase):
         self.assertTrue(connection.is_usable())
 
     def test_no_retry_when_connection_closed_in_atomic_block(self) -> None:
-        from django.db import connection
-
         connection.ensure_connection()
 
         with transaction.atomic():
@@ -305,8 +313,6 @@ class AtomicBlockTests(TransactionTestCase):
         self.assertTrue(connection.is_usable())
 
     def test_lazy_connection_in_atomic_block_allowed(self) -> None:
-        from django.db import connection
-
         connection.close()
 
         with transaction.atomic():
