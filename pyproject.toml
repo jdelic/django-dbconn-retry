@@ -32,3 +32,10 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 django_dbconn_retry = ["py.typed"]
+
+[tool.ty.environment]
+root = [".", "test_project"]
+
+[tool.ty.rules]
+# off by default
+possibly-unresolved-reference = "error"
