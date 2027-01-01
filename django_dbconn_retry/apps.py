@@ -7,7 +7,7 @@ from django.db.backends.base import base as django_db_base
 from django.db.utils import ProgrammingError
 from django.dispatch import Signal
 
-from typing import Union, Tuple, Callable, List  # noqa. flake8 #118
+from typing import TYPE_CHECKING, Tuple, Type
 
 
 _log = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ _log = logging.getLogger(__name__)
 pre_reconnect = Signal()
 post_reconnect = Signal()
 
-_operror_types = ()  # type: Union[Tuple[type], Tuple]
+_operror_types: Tuple[Type[BaseException], ...] = ()
 database_modules = [
     ("django.db.utils", "OperationalError"),
     ("psycopg2", "OperationalError"),
@@ -35,8 +35,21 @@ for module_name, error_name in database_modules:
         pass
 
 
+if TYPE_CHECKING:
+    class _RetryingDatabaseWrapper(django_db_base.BaseDatabaseWrapper):
+        """
+        The attributes that ensure_connection_with_retries adds to Django's database wrappers.
+        """
+        _max_dbconn_retry_times: int
+        _dbconn_retry_delay: float
+        _dbconn_retry_backoff: float
+        _dbconn_failing_fast: bool
+        _connection_retries: int
+        _in_connecting: bool
+
+
 def monkeypatch_django() -> None:
-    def ensure_connection_with_retries(self: django_db_base.BaseDatabaseWrapper) -> None:
+    def ensure_connection_with_retries(self: "_RetryingDatabaseWrapper") -> None:
         self._max_dbconn_retry_times = getattr(settings, "MAX_DBCONN_RETRY_TIMES", 1)
         # Validate and normalize max retry times to a non-negative integer
         if not isinstance(self._max_dbconn_retry_times, int) or self._max_dbconn_retry_times < 0:
@@ -135,7 +148,7 @@ def monkeypatch_django() -> None:
                         del self._in_connecting
 
     _log.debug("django_dbconn_retry: monkeypatching BaseDatabaseWrapper")
-    django_db_base.BaseDatabaseWrapper.ensure_connection = ensure_connection_with_retries
+    django_db_base.BaseDatabaseWrapper.ensure_connection = ensure_connection_with_retries  # type: ignore
 
 
 class DjangoIntegration(AppConfig):
