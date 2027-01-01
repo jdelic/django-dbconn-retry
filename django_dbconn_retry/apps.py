@@ -39,6 +39,9 @@ if TYPE_CHECKING:
     class _RetryingDatabaseWrapper(django_db_base.BaseDatabaseWrapper):
         """
         The attributes that ensure_connection_with_retries adds to Django's database wrappers.
+
+        Some of them only exist at times, but Python's type system can't express that. So type checkers assume that
+        they always exist, and may treat code behind "not hasattr(...)" as unreachable.
         """
         _max_dbconn_retry_times: int
         _dbconn_retry_delay: float
@@ -81,7 +84,8 @@ def monkeypatch_django() -> None:
                 self.closed_in_transaction = True
             self.connection = None
 
-        if self.connection is None and not hasattr(self, '_in_connecting'):
+        # With hasattr(), ty would skip this block, because _in_connecting is declared as always present.
+        if self.connection is None and not getattr(self, '_in_connecting', False):
             if self.in_atomic_block and self.closed_in_transaction:
                 raise ProgrammingError("Cannot reconnect to the database in an atomic block.")
             with self.wrap_database_errors:
