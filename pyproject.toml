@@ -36,6 +36,10 @@ django_dbconn_retry = ["py.typed"]
 [tool.ty.environment]
 root = [".", "test_project"]
 
+[tool.ty.src]
+# the virtualenv of tox
+exclude = [".toxenv"]
+
 [tool.ty.rules]
 # off by default
 possibly-unresolved-reference = "error"
