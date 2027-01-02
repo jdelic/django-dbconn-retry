@@ -4,5 +4,5 @@ doc8==2.0.0
 ty==1.5.0
 psycopg2-binary==2.9.13
 Django==6.1.4
-django-stubs==6.1.2
+django-stubs==6.1.4
 django-stubs-ext==6.1.2
